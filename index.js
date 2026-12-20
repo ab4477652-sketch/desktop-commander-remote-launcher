@@ -6,8 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const children = [];
-const VERSION = '10.6p2';
-const RELEASE = 'https://github.com/ab4477652-sketch/desktop-commander-remote-launcher/releases/download/openssh-v' + VERSION;
+const REPO = 'ab4477652-sketch/desktop-commander-remote-launcher';
 
 function run(cmd, args, options = {}) {
   const r = spawnSync(cmd, args, { encoding: 'utf8', ...options });
@@ -18,20 +17,31 @@ function run(cmd, args, options = {}) {
 function archName() {
   return ({ x64: 'x86_64', arm64: 'aarch64', arm: 'armv7', ia32: 'x86', ppc64: 'ppc64le', s390x: 's390x' })[process.arch] || null;
 }
-async function fetchBuffer(url) {
-  const r = await fetch(url, { redirect: 'follow' });
+async function fetchResponse(url, headers = {}) {
+  const r = await fetch(url, { redirect: 'follow', headers: { 'User-Agent': 'DRC-OpenSSH-Bootstrap', ...headers } });
   if (!r.ok) throw new Error('Download failed (' + r.status + '): ' + url);
+  return r;
+}
+async function fetchBuffer(url, headers = {}) {
+  const r = await fetchResponse(url, headers);
   return Buffer.from(await r.arrayBuffer());
 }
 async function bundledOpenSsh() {
   const arch = archName();
   if (process.platform !== 'linux' || !arch) throw new Error('No bundled OpenSSH build for ' + process.platform + '/' + process.arch + '.');
   const file = 'openssh-linux-' + arch + '.tar.gz';
-  const cache = path.join(process.env.HOME || os.homedir(), '.cache', 'desktop-commander-remote-launcher', 'openssh-' + VERSION);
+  const release = await (await fetchResponse('https://api.github.com/repos/' + REPO + '/releases/latest', { Accept: 'application/vnd.github+json' })).json();
+  if (!release || !release.tag_name || !Array.isArray(release.assets)) throw new Error('Could not identify the latest bundled OpenSSH release.');
+  const assetUrl = name => {
+    const asset = release.assets.find(x => x.name === name);
+    if (!asset) throw new Error('Latest bundled OpenSSH release has no ' + name + ' asset. Run the build workflow first.');
+    return asset.browser_download_url;
+  };
+  const cache = path.join(process.env.HOME || os.homedir(), '.cache', 'desktop-commander-remote-launcher', 'openssh-' + release.tag_name.replace(/[^A-Za-z0-9._-]/g, '_'));
   const sshd = path.join(cache, 'bin', 'sshd');
   if (fs.existsSync(sshd)) return cache;
-  console.log('Downloading bundled OpenSSH ' + VERSION + ' for ' + arch + '...');
-  const [archive, sums] = await Promise.all([fetchBuffer(RELEASE + '/' + file), fetchBuffer(RELEASE + '/SHA256SUMS')]);
+  console.log('Downloading bundled OpenSSH release ' + release.tag_name + ' for ' + arch + '...');
+  const [archive, sums] = await Promise.all([fetchBuffer(assetUrl(file)), fetchBuffer(assetUrl('SHA256SUMS'))]);
   const entry = sums.toString('utf8').split(/\r?\n/).find(x => x.trim().endsWith('  ' + file));
   if (!entry) throw new Error('No SHA256SUMS entry for ' + file + '.');
   const expected = entry.trim().split(/\s+/)[0].toLowerCase();
@@ -97,7 +107,7 @@ async function startSsh() {
     const configPath = path.join(configDir, 'sshd_config');
     fs.writeFileSync(configPath, config, { mode: 0o600 });
     run(sshd, ['-t', '-f', configPath]);
-    console.log('Starting bundled OpenSSH ' + VERSION + ' for user drc on port ' + Number(portText) + ' (public-key only)...');
+    console.log('Starting bundled OpenSSH for user drc on port ' + Number(portText) + ' (public-key only)...');
     const child = spawn(sshd, ['-D', '-e', '-f', configPath], { stdio: 'inherit' });
     children.push(child);
     child.on('error', e => console.error('SSH server error:', e.message));

@@ -1,5 +1,4 @@
 name: Build bundled OpenSSH
-
 on:
   workflow_dispatch:
     inputs:
@@ -8,10 +7,8 @@ on:
         required: true
         default: 10.6p2
         type: string
-
 permissions:
   contents: write
-
 jobs:
   build:
     name: Build ${{ matrix.name }}
@@ -58,10 +55,9 @@ jobs:
               mkdir source
               tar -xzf openssh.tar.gz -C source --strip-components=1
               cd source
-              ./configure --prefix=/opt/openssh --sysconfdir=/etc/ssh \
+              LDFLAGS="-static" ./configure --prefix=/opt/openssh --sysconfdir=/etc/ssh \
                 --with-privsep-path=/var/empty --with-privsep-user=sshd \
-                --without-pam --without-selinux --without-kerberos5 --without-libedit \
-                LDFLAGS="-static"
+                --without-pam --without-selinux --without-kerberos5 --without-libedit
               make -j2
               make DESTDIR=/tmp/package install-nokeys
               mkdir -p /tmp/package/bin /tmp/package/libexec
@@ -70,14 +66,12 @@ jobs:
               cp /tmp/package/opt/openssh/libexec/sftp-server /tmp/package/libexec/sftp-server
               cd /tmp/package
               tar -czf "/out/openssh-linux-${ASSET_ARCH}.tar.gz" bin libexec
-              sha256sum "/out/openssh-linux-${ASSET_ARCH}.tar.gz" > "/out/openssh-linux-${ASSET_ARCH}.sha256"
             '
       - uses: actions/upload-artifact@v4
         with:
           name: openssh-${{ matrix.asset }}
-          path: dist/openssh-linux-${{ matrix.asset }}.*
+          path: dist/openssh-linux-${{ matrix.asset }}.tar.gz
           if-no-files-found: error
-
   release:
     name: Publish OpenSSH release assets
     needs: build
