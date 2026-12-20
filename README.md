@@ -1,36 +1,56 @@
 # Desktop Commander Remote Launcher
 
-A minimal Node.js wrapper that starts the **official Desktop Commander remote agent** using:
+A minimal Node.js wrapper that starts the **official Desktop Commander remote agent**:
 
 ```bash
-npx @wonderwhy-er/desktop-commander@latest remote
+npx --yes @wonderwhy-er/desktop-commander@latest remote
 ```
 
 ## Requirements
 
-- Node.js 18 or newer
-- npm / npx
-- Network access to the npm registry
+- Node.js 18 or newer (Node.js 22 LTS recommended)
+- npm / npx and internet access
+- Optional SSH server: Linux, root privileges, a supported CPU architecture, and an allocated inbound TCP port
 
 ## Run
-
-Clone this repository, then run:
 
 ```bash
 npm start
 ```
 
-Or run `node index.js` directly. The first run may download the package from npm.
+Or run `node index.js` directly.
 
-## Wispbyte
+## Optional bundled OpenSSH server
 
-Set the server startup command to `npm start`.
+The launcher downloads a statically linked OpenSSH archive from this repository's GitHub Release, verifies it against `SHA256SUMS`, and caches it under the user's home cache directory. It does not need `apt-get`.
 
-This requires Node.js 18+, npm/npx, outbound network access, and permission for the remote agent's required networking. Managed game-server containers may restrict persistent outbound connections or process behavior.
+Set these environment variables in your hosting panel:
+
+| Variable | Value |
+| --- | --- |
+| `SSH_PUBLIC_KEY` | Your Ed25519 public key (the complete one-line `.pub` key) |
+| `SSH_PORT` | An allocated TCP port, such as `2222` |
+
+The SSH service uses public-key authentication only, disables root and password login, and uses the unprivileged `drc` account without sudo access. Never upload or commit your private key.
+
+### Build and publish the OpenSSH assets
+
+1. Open the repository's **Actions** tab.
+2. Select **Build bundled OpenSSH**.
+3. Choose **Run workflow** and keep the default version `10.6p2`, or enter a newer official Portable OpenSSH release.
+4. Wait for every architecture job and the release job to succeed.
+
+The workflow targets Linux x86-64, ARM64, ARMv7, x86 32-bit, POWER little-endian, and IBM Z. This is broad Linux coverage, not literally every CPU/OS combination. Builds require a compatible Linux kernel and host permissions.
+
+## Hosting limitations
+
+Bundling OpenSSH removes the install-time dependency on `apt-get`; it does **not** remove the need for root privileges to create accounts and start sshd. The host must also expose the selected inbound TCP port. If SSH setup fails, the launcher logs the reason and continues with Desktop Commander only.
+
+Some managed game-server hosts do not provide root access or public port allocation. In that case, SSH cannot run there.
 
 ## Important
 
-This repository does not modify or repackage Desktop Commander. It launches the upstream npm package directly. Follow the official Desktop Commander setup and connection prompts.
+This repository does not modify or repackage Desktop Commander. It launches the upstream npm package and follows its official setup and connection prompts.
 
 ## License
 

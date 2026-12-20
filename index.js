@@ -1,108 +1,125 @@
 #!/usr/bin/env node
 'use strict';
-
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
-
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const children = [];
+const VERSION = '10.6p2';
+const RELEASE = 'https://github.com/ab4477652-sketch/desktop-commander-remote-launcher/releases/download/openssh-v' + VERSION;
 
-function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: 'utf8', ...options });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error((result.stderr || result.stdout || `${command} exited with ${result.status}`).trim());
-  }
+function run(cmd, args, options = {}) {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', ...options });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error((r.stderr || r.stdout || cmd + ' exited with ' + r.status).trim());
+  return r;
 }
-
-function startSsh() {
-  const publicKey = (process.env.SSH_PUBLIC_KEY || '').trim();
-  if (!publicKey) {
-    console.log('SSH_PUBLIC_KEY is not set; SSH server will not start.');
-    return;
-  }
-  if (!/^ssh-ed25519 [A-Za-z0-9+/]+={0,3}( .*)?$/.test(publicKey)) {
-    console.error('SSH_PUBLIC_KEY must contain a valid Ed25519 public key. SSH disabled.');
-    return;
-  }
-  if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
-    console.error('OpenSSH setup requires root privileges. Continuing with DRC only.');
-    return;
-  }
-
+function archName() {
+  return ({ x64: 'x86_64', arm64: 'aarch64', arm: 'armv7', ia32: 'x86', ppc64: 'ppc64le', s390x: 's390x' })[process.arch] || null;
+}
+async function fetchBuffer(url) {
+  const r = await fetch(url, { redirect: 'follow' });
+  if (!r.ok) throw new Error('Download failed (' + r.status + '): ' + url);
+  return Buffer.from(await r.arrayBuffer());
+}
+async function bundledOpenSsh() {
+  const arch = archName();
+  if (process.platform !== 'linux' || !arch) throw new Error('No bundled OpenSSH build for ' + process.platform + '/' + process.arch + '.');
+  const file = 'openssh-linux-' + arch + '.tar.gz';
+  const cache = path.join(process.env.HOME || os.homedir(), '.cache', 'desktop-commander-remote-launcher', 'openssh-' + VERSION);
+  const sshd = path.join(cache, 'bin', 'sshd');
+  if (fs.existsSync(sshd)) return cache;
+  console.log('Downloading bundled OpenSSH ' + VERSION + ' for ' + arch + '...');
+  const [archive, sums] = await Promise.all([fetchBuffer(RELEASE + '/' + file), fetchBuffer(RELEASE + '/SHA256SUMS')]);
+  const entry = sums.toString('utf8').split(/\r?\n/).find(x => x.trim().endsWith('  ' + file));
+  if (!entry) throw new Error('No SHA256SUMS entry for ' + file + '.');
+  const expected = entry.trim().split(/\s+/)[0].toLowerCase();
+  const actual = crypto.createHash('sha256').update(archive).digest('hex');
+  if (actual !== expected) throw new Error('OpenSSH archive checksum verification failed.');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcr-openssh-'));
   try {
-    if (!fs.existsSync('/usr/sbin/sshd')) {
-      if (!fs.existsSync('/usr/bin/apt-get')) throw new Error('apt-get is unavailable; cannot install OpenSSH Server.');
-      console.log('Installing OpenSSH Server...');
-      run('/usr/bin/apt-get', ['update'], { stdio: 'inherit' });
-      run('/usr/bin/apt-get', ['install', '-y', 'openssh-server'], { stdio: 'inherit' });
-    }
-
-    if (!fs.existsSync('/home/drc')) {
-      run('/usr/sbin/useradd', ['--create-home', '--shell', '/bin/bash', 'drc']);
-    }
-
+    const archivePath = path.join(tmp, file);
+    fs.writeFileSync(archivePath, archive);
+    fs.mkdirSync(cache, { recursive: true });
+    run('tar', ['-xzf', archivePath, '-C', cache, '--no-same-owner', '--no-same-permissions']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  if (!fs.existsSync(sshd)) throw new Error('OpenSSH archive did not contain bin/sshd.');
+  fs.chmodSync(sshd, 0o755);
+  return cache;
+}
+function ensureAccount(name, args) {
+  const check = spawnSync('id', ['-u', name], { stdio: 'ignore' });
+  if (check.status !== 0) run('useradd', args);
+}
+async function startSsh() {
+  const key = (process.env.SSH_PUBLIC_KEY || '').trim();
+  if (!key) { console.log('SSH_PUBLIC_KEY is not set; SSH server will not start.'); return; }
+  if (!/^ssh-ed25519 [A-Za-z0-9+/]+={0,3}( .*)?$/.test(key)) { console.error('SSH_PUBLIC_KEY must be an Ed25519 public key. SSH disabled.'); return; }
+  if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+    console.error('Bundled OpenSSH still requires root privileges to create accounts and start sshd. Continuing with DRC only.');
+    return;
+  }
+  try {
+    const root = await bundledOpenSsh();
+    const bin = path.join(root, 'bin');
+    const sshd = path.join(bin, 'sshd');
+    const keygen = path.join(bin, 'ssh-keygen');
+    const sftp = path.join(root, 'libexec', 'sftp-server');
+    ensureAccount('drc', ['--create-home', '--shell', '/bin/sh', 'drc']);
+    ensureAccount('sshd', ['--system', '--no-create-home', '--shell', '/sbin/nologin', 'sshd']);
     const sshDir = '/home/drc/.ssh';
     fs.mkdirSync(sshDir, { recursive: true, mode: 0o700 });
     fs.chmodSync(sshDir, 0o700);
-    fs.writeFileSync(sshDir + '/authorized_keys', publicKey + '\n', { mode: 0o600 });
-    fs.chmodSync(sshDir + '/authorized_keys', 0o600);
-    run('/usr/bin/chown', ['-R', 'drc:drc', sshDir]);
-    run('/usr/bin/ssh-keygen', ['-A']);
-
-    const port = Number.parseInt(process.env.SSH_PORT || '2222', 10);
-    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
-      throw new Error('SSH_PORT must be between 1024 and 65535.');
-    }
-
-    console.log(`Starting key-only SSH for user drc on port ${port}...`);
-    const ssh = spawn('/usr/sbin/sshd', [
-      '-D', '-e', '-p', String(port),
-      '-o', 'PermitRootLogin=no',
-      '-o', 'PasswordAuthentication=no',
-      '-o', 'KbdInteractiveAuthentication=no',
-      '-o', 'PubkeyAuthentication=yes',
-      '-o', 'AllowUsers=drc',
-      '-o', 'AuthorizedKeysFile=/home/drc/.ssh/authorized_keys'
-    ], { stdio: 'inherit' });
-    children.push(ssh);
-    ssh.on('error', error => console.error('SSH server error:', error.message));
-    ssh.on('exit', code => {
-      if (code !== 0 && code !== null) console.error(`SSH server exited with code ${code}.`);
-    });
-  } catch (error) {
-    console.error('SSH setup failed; continuing with DRC only:', error.message);
-  }
+    fs.writeFileSync(path.join(sshDir, 'authorized_keys'), key + '\n', { mode: 0o600 });
+    fs.chmodSync(path.join(sshDir, 'authorized_keys'), 0o600);
+    run('chown', ['-R', 'drc:drc', sshDir]);
+    const configDir = path.join(root, 'etc');
+    fs.mkdirSync(configDir, { recursive: true });
+    const hostKey = path.join(configDir, 'ssh_host_ed25519_key');
+    if (!fs.existsSync(hostKey)) run(keygen, ['-q', '-t', 'ed25519', '-N', '', '-f', hostKey]);
+    fs.chmodSync(hostKey, 0o600);
+    fs.mkdirSync('/var/empty', { recursive: true, mode: 0o755 });
+    fs.chmodSync('/var/empty', 0o755);
+    const portText = process.env.SSH_PORT || '2222';
+    if (!/^\d+$/.test(portText) || Number(portText) < 1024 || Number(portText) > 65535) throw new Error('SSH_PORT must be between 1024 and 65535.');
+    const config = [
+      'Port ' + Number(portText), 'ListenAddress 0.0.0.0', 'HostKey ' + hostKey,
+      'PidFile ' + path.join(configDir, 'sshd.pid'),
+      'AuthorizedKeysFile ' + path.join(sshDir, 'authorized_keys'),
+      'PasswordAuthentication no', 'KbdInteractiveAuthentication no',
+      'PubkeyAuthentication yes', 'PermitRootLogin no', 'AllowUsers drc',
+      'UsePAM no', 'UseDNS no', 'StrictModes yes',
+      'Subsystem sftp ' + sftp, 'AllowTcpForwarding no', 'X11Forwarding no'
+    ].join('\n') + '\n';
+    const configPath = path.join(configDir, 'sshd_config');
+    fs.writeFileSync(configPath, config, { mode: 0o600 });
+    run(sshd, ['-t', '-f', configPath]);
+    console.log('Starting bundled OpenSSH ' + VERSION + ' for user drc on port ' + Number(portText) + ' (public-key only)...');
+    const child = spawn(sshd, ['-D', '-e', '-f', configPath], { stdio: 'inherit' });
+    children.push(child);
+    child.on('error', e => console.error('SSH server error:', e.message));
+    child.on('exit', code => { if (code !== 0 && code !== null) console.error('SSH server exited with code ' + code + '.'); });
+  } catch (e) { console.error('Bundled OpenSSH setup failed; continuing with DRC only:', e.message); }
 }
-
 console.log('Starting the official Desktop Commander remote agent...');
-console.log('Command: npx @wonderwhy-er/desktop-commander@latest remote');
+console.log('Command: npx --yes @wonderwhy-er/desktop-commander@latest remote');
 console.log('Press Ctrl+C to stop.\n');
-
-startSsh();
-
-const drc = spawn('npx', ['--yes', '@wonderwhy-er/desktop-commander@latest', 'remote'], {
-  stdio: 'inherit',
-  shell: process.platform === 'win32',
-  env: process.env
-});
-children.push(drc);
-
-drc.on('error', error => {
-  console.error('Failed to start Desktop Commander:', error.message);
-  process.exitCode = 1;
-});
-drc.on('exit', (code, signal) => {
-  if (signal) console.log(`Desktop Commander stopped (signal: ${signal}).`);
-  else process.exitCode = code ?? 1;
-  for (const child of children) {
-    if (child !== drc && child.exitCode === null) child.kill('SIGTERM');
-  }
-});
-
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => {
-    for (const child of children) {
-      if (child.exitCode === null) child.kill(signal);
-    }
+(async () => {
+  await startSsh();
+  const drc = spawn('npx', ['--yes', '@wonderwhy-er/desktop-commander@latest', 'remote'], {
+    stdio: 'inherit', shell: process.platform === 'win32', env: process.env
   });
-}
+  children.push(drc);
+  drc.on('error', e => { console.error('Failed to start Desktop Commander:', e.message); process.exitCode = 1; });
+  drc.on('exit', (code, signal) => {
+    if (signal) console.log('Desktop Commander stopped (signal: ' + signal + ').');
+    else process.exitCode = code ?? 1;
+    for (const child of children) if (child !== drc && child.exitCode === null) child.kill('SIGTERM');
+  });
+})();
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
+  for (const child of children) if (child.exitCode === null) child.kill(signal);
+});

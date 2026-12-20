@@ -1,0 +1,102 @@
+name: Build bundled OpenSSH
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Portable OpenSSH version (without leading v)
+        required: true
+        default: 10.6p2
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86-64
+            platform: linux/amd64
+            asset: x86_64
+          - name: Linux ARM64
+            platform: linux/arm64
+            asset: aarch64
+          - name: Linux ARMv7
+            platform: linux/arm/v7
+            asset: armv7
+          - name: Linux x86 32-bit
+            platform: linux/386
+            asset: x86
+          - name: Linux POWER little-endian
+            platform: linux/ppc64le
+            asset: ppc64le
+          - name: Linux IBM Z
+            platform: linux/s390x
+            asset: s390x
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - name: Build static OpenSSH
+        env:
+          OPENSSH_VERSION: ${{ inputs.version }}
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          ASSET_ARCH: ${{ matrix.asset }}
+        run: |
+          set -eux
+          mkdir -p dist
+          docker run --rm --platform "$TARGET_PLATFORM" \
+            -e OPENSSH_VERSION="$OPENSSH_VERSION" -e ASSET_ARCH="$ASSET_ARCH" \
+            -v "$PWD/dist:/out" alpine:3.23 sh -euxc '
+              apk add --no-cache build-base openssl-dev openssl-libs-static zlib-dev zlib-static linux-headers curl tar
+              cd /tmp
+              curl -fL "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-${OPENSSH_VERSION}.tar.gz" -o openssh.tar.gz
+              mkdir source
+              tar -xzf openssh.tar.gz -C source --strip-components=1
+              cd source
+              ./configure --prefix=/opt/openssh --sysconfdir=/etc/ssh \
+                --with-privsep-path=/var/empty --with-privsep-user=sshd \
+                --without-pam --without-selinux --without-kerberos5 --without-libedit \
+                LDFLAGS="-static"
+              make -j2
+              make DESTDIR=/tmp/package install-nokeys
+              mkdir -p /tmp/package/bin /tmp/package/libexec
+              cp /tmp/package/opt/openssh/sbin/sshd /tmp/package/bin/sshd
+              cp /tmp/package/opt/openssh/bin/ssh-keygen /tmp/package/bin/ssh-keygen
+              cp /tmp/package/opt/openssh/libexec/sftp-server /tmp/package/libexec/sftp-server
+              cd /tmp/package
+              tar -czf "/out/openssh-linux-${ASSET_ARCH}.tar.gz" bin libexec
+              sha256sum "/out/openssh-linux-${ASSET_ARCH}.tar.gz" > "/out/openssh-linux-${ASSET_ARCH}.sha256"
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openssh-${{ matrix.asset }}
+          path: dist/openssh-linux-${{ matrix.asset }}.*
+          if-no-files-found: error
+
+  release:
+    name: Publish OpenSSH release assets
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Create checksum manifest
+        run: |
+          cd release-assets
+          sha256sum openssh-linux-*.tar.gz > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: openssh-v${{ inputs.version }}
+          name: Bundled OpenSSH ${{ inputs.version }}
+          target_commitish: main
+          make_latest: true
+          files: |
+            release-assets/openssh-linux-*.tar.gz
+            release-assets/SHA256SUMS
