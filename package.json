@@ -1,9 +1,13 @@
 {
   "name": "desktop-commander-remote-launcher",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A minimal Node.js startup launcher for the official Desktop Commander remote agent.",
   "main": "index.js",
-  "scripts": { "start": "node index.js" },
-  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node guard.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "license": "MIT"
 }
