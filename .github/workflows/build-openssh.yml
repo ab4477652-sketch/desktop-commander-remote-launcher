@@ -55,6 +55,11 @@ jobs:
               mkdir source
               tar -xzf openssh.tar.gz -C source --strip-components=1
               cd source
+              # GCC on ppc64le does not implement the hardened "used" mode.
+              # Use GCC's supported "skip" mode for this architecture.
+              if [ "$ASSET_ARCH" = "ppc64le" ]; then
+                export CFLAGS="${CFLAGS:-} -fzero-call-used-regs=skip"
+              fi
               LDFLAGS="-static" ./configure --prefix=/opt/openssh --sysconfdir=/etc/ssh \
                 --with-privsep-path=/var/empty --with-privsep-user=sshd \
                 --without-pam --without-selinux --without-kerberos5 --without-libedit
