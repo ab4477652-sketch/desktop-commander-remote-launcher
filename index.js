@@ -120,8 +120,21 @@ console.log('Press Ctrl+C to stop.\n');
 (async () => {
   await startSsh();
   // Invoke the package's declared binary explicitly; this is more reliable on hosted images.
+  // Give each launch an isolated writable npm cache. Shared npx caches can
+  // collide during interrupted/restarted installs (ENOTEMPTY rename failures).
+  const npmCache = fs.mkdtempSync(path.join(os.tmpdir(), 'dcr-npm-cache-'));
+  const npmEnv = {
+    ...process.env,
+    npm_config_cache: npmCache,
+    npm_config_audit: 'false',
+    npm_config_fund: 'false',
+    npm_config_update_notifier: 'false'
+  };
+  process.once('exit', () => {
+    try { fs.rmSync(npmCache, { recursive: true, force: true }); } catch {}
+  });
   const drc = spawn('npm', ['exec', '--yes', '--package=@wonderwhy-er/desktop-commander@latest', '--', 'desktop-commander', 'remote'], {
-    stdio: 'inherit', shell: false, env: process.env
+    stdio: 'inherit', shell: false, env: npmEnv
   });
   children.push(drc);
   drc.on('error', e => { console.error('Failed to start Desktop Commander:', e.message); process.exitCode = 1; });
