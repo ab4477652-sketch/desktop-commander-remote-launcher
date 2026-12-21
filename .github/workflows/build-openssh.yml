@@ -53,8 +53,8 @@ jobs:
               cd /tmp
               curl -fL "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-${OPENSSH_VERSION}.tar.gz" -o openssh.tar.gz
               mkdir source
-              tar -xzf openssh.tar.gz -C source --strip-components=1
-              cd source
+              tar -xzf openssh.tar.gz -C source
+              cd "source/openssh-${OPENSSH_VERSION}"
               # GCC on ppc64le does not implement the hardened "used" mode.
               # Use GCC's supported "skip" mode for this architecture.
               if [ "$ASSET_ARCH" = "ppc64le" ]; then
