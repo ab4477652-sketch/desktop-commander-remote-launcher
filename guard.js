@@ -66,22 +66,6 @@ function ensureNode() {
   if (r.error) console.error('Node.js automatic update failed:', r.error.message);
   process.exit(r.status === null ? 1 : r.status);
 }
-function updateNpm() {
-  const check = spawnSync('npm', ['view', 'npm', 'version'], { encoding: 'utf8', timeout: 20000 });
-  if (check.status !== 0 || !check.stdout.trim()) {
-    console.log('Could not check the latest npm version; keeping the installed version.');
-    return;
-  }
-  const latest = check.stdout.trim().split(/\s+/).pop();
-  const current = spawnSync('npm', ['--version'], { encoding: 'utf8' });
-  if (current.status === 0 && isOlder(current.stdout.trim(), versionParts(latest))) {
-    console.log('Updating npm ' + current.stdout.trim() + ' to ' + latest + '...');
-    const update = command('npm', ['install', '--global', 'npm@' + latest]);
-    if (update.status !== 0) console.log('Global npm update was not permitted; continuing with the existing npm.');
-  } else if (current.status === 0) {
-    console.log('npm ' + current.stdout.trim() + ' is current.');
-  }
-}
 function applyCpuCap() {
   try {
     const lines = fs.readFileSync('/proc/self/cgroup', 'utf8').trim().split('\n');
@@ -108,6 +92,6 @@ if (!['1', 'yes', 'approved'].includes(String(process.env.DRC_START || '').toLow
 }
 
 ensureNode();
-updateNpm();
+// Do not attempt a global npm update: hosted filesystems are often read-only.
 applyCpuCap();
 require('./index.js');
