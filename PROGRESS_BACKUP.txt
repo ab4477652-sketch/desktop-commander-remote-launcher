@@ -1,0 +1,45 @@
+Desktop Commander Remote Launcher — Progress Backup
+Backup date: 2026-12-21 (UTC)
+
+Repository
+- https://github.com/ab4477652-sketch/desktop-commander-remote-launcher
+- Default branch: main
+- Main branch last verified commit before this backup: 8a87382354c6e9589314bb31880fc1c6a2ce03ba
+- OpenSSH build work is on branch: fix/ppc64le-openssh-build
+- Pull request #1: https://github.com/ab4477652-sketch/desktop-commander-remote-launcher/pull/1
+- PR #1 remains OPEN and UNMERGED. Do not merge until all build jobs and release publishing pass.
+
+Project purpose
+- Node.js launcher for Desktop Commander Remote (DRC), not ECS.
+- DRC is launched with: npx --yes @wonderwhy-er/desktop-commander@latest remote
+- The launcher can provision OpenSSH and configure SSH access for the DRC environment.
+- Public-key authentication is intended; private keys must remain on the user's device and must never be committed.
+- Existing launcher safeguards include loading Wispbyte /.env/project .env values with panel environment variables taking precedence, and logging only whether a public key was detected (not printing the key).
+- DRC_START remains opt-in. Do not enable it or launch DRC without explicit authorization.
+
+OpenSSH bundled-build progress
+- Intended Linux assets: x86_64, x86 (32-bit), arm64, armv7, ppc64le, s390x.
+- OpenSSH source version used in workflow dispatches: 10.6p2.
+- PR #1 was created to address the ppc64le compiler flag issue.
+- Commit 8567606f8b8f73537c2f7821b9ca1a8dc7ffccd1 changed the ppc64le compiler flag to the GCC-supported -fzero-call-used-regs=skip.
+- Commit cad255fbc5fd48c9ccf462f7b2c99145e4f73095 changed source extraction but assumed a source directory name; that assumption caused configure lookup failures.
+- Commit 30099f1df8893db429f0148e45b7eabe741ef62c changed the workflow to find the configure script dynamically.
+- Commit f0b422ee8129332b88aefcaf5b0f10f4029fe475 changed configure invocation to use sh and added diagnostics.
+- Latest inspected workflow run: 50793743031
+  https://github.com/ab4477652-sketch/desktop-commander-remote-launcher/actions/runs/50793743031
+- At the last check, five architecture jobs had failed and IBM Z was still in progress. The run was not successful; release publishing was not verified.
+- The latest x86_64 log showed find reporting source/openssh-10.6p2/configure, but after changing into the reported directory, ls ./configure reported that the file was missing. Root cause remains unresolved.
+- Do not describe the bundled OpenSSH build as working or merge PR #1 until a new run proves all six architectures and release publishing succeed.
+
+Deployment notes
+- Wispbyte server name: Electro commander; server ID: 61f95b78.
+- Wispbyte free server was previously offline; startup is controlled from the Wispbyte panel.
+- Wispbyte must provide the permissions and inbound TCP port required by the intended SSH setup. This has not been fully verified.
+- User's .env was reported at /.env. Never copy secret values into this backup or repository.
+- No private SSH key, PIN, password, token, or other secret belongs in this file.
+
+Next steps
+1. Use the new install-openssh.sh script to attempt installation through the package manager available on the host.
+2. Keep the bundled static OpenSSH workflow separate; the new script is a system-package fallback, not a fix for the unresolved cross-architecture build.
+3. Later debug the workflow's configure path issue and rerun the complete matrix before considering PR #1 for merge.
+4. Preserve the current branch and PR history; do not merge the failing PR as part of this backup.
