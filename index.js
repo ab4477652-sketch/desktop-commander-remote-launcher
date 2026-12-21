@@ -115,12 +115,13 @@ async function startSsh() {
   } catch (e) { console.error('Bundled OpenSSH setup failed; continuing with DRC only:', e.message); }
 }
 console.log('Starting the official Desktop Commander remote agent...');
-console.log('Command: npx --yes @wonderwhy-er/desktop-commander@latest remote');
+console.log('Command: npm exec --yes --package=@wonderwhy-er/desktop-commander@latest -- desktop-commander remote');
 console.log('Press Ctrl+C to stop.\n');
 (async () => {
   await startSsh();
-  const drc = spawn('npx', ['--yes', '@wonderwhy-er/desktop-commander@latest', 'remote'], {
-    stdio: 'inherit', shell: process.platform === 'win32', env: process.env
+  // Invoke the package's declared binary explicitly; this is more reliable on hosted images.
+  const drc = spawn('npm', ['exec', '--yes', '--package=@wonderwhy-er/desktop-commander@latest', '--', 'desktop-commander', 'remote'], {
+    stdio: 'inherit', shell: false, env: process.env
   });
   children.push(drc);
   drc.on('error', e => { console.error('Failed to start Desktop Commander:', e.message); process.exitCode = 1; });
