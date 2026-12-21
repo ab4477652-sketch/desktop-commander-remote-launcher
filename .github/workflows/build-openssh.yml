@@ -66,7 +66,9 @@ jobs:
               if [ "$ASSET_ARCH" = "ppc64le" ]; then
                 export CFLAGS="${CFLAGS:-} -fzero-call-used-regs=skip"
               fi
-              LDFLAGS="-static" ./configure --prefix=/opt/openssh --sysconfdir=/etc/ssh \
+              ls -l ./configure
+              head -1 ./configure
+              LDFLAGS="-static" sh ./configure --prefix=/opt/openssh --sysconfdir=/etc/ssh \
                 --with-privsep-path=/var/empty --with-privsep-user=sshd \
                 --without-pam --without-selinux --without-kerberos5 --without-libedit
               make -j2
