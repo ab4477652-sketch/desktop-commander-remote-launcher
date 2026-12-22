@@ -4,16 +4,38 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { Server, utils } = require('ssh2');
 
 const publicKeyText = (process.env.SSH_PUBLIC_KEY || '').trim();
-if (!publicKeyText) throw new Error('SSH_PUBLIC_KEY is required.');
-const allowedKey = utils.parseKey(publicKeyText);
-if (!allowedKey || allowedKey instanceof Error || Array.isArray(allowedKey)) {
-  throw new Error('SSH_PUBLIC_KEY could not be parsed as one Ed25519 public key.');
+let allowedKey = null;
+if (publicKeyText) {
+  allowedKey = utils.parseKey(publicKeyText);
+  if (!allowedKey || allowedKey instanceof Error || Array.isArray(allowedKey)) {
+    throw new Error('SSH_PUBLIC_KEY could not be parsed as one Ed25519 public key.');
+  }
+  if (allowedKey.type !== 'ssh-ed25519') throw new Error('Only Ed25519 client keys are accepted.');
 }
-if (allowedKey.type !== 'ssh-ed25519') throw new Error('Only Ed25519 client keys are accepted.');
+
+// Passwords are stored as scrypt hashes, never as plaintext.
+// Format: scrypt$<32-char-salt-hex>$<128-char-hash-hex>
+const passwordHashText = (process.env.SSH_PASSWORD_HASH || '').trim();
+let passwordSalt = null;
+let passwordHash = null;
+if (passwordHashText) {
+  const parts = passwordHashText.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt' ||
+      !/^[a-f0-9]{32}$/i.test(parts[1]) ||
+      !/^[a-f0-9]{128}$/i.test(parts[2])) {
+    throw new Error('SSH_PASSWORD_HASH has an invalid format. Expected scrypt$<32 hex salt>$<128 hex hash>.');
+  }
+  passwordSalt = Buffer.from(parts[1], 'hex');
+  passwordHash = Buffer.from(parts[2], 'hex');
+}
+if (!allowedKey && !passwordHash) {
+  throw new Error('Configure SSH_PUBLIC_KEY and/or SSH_PASSWORD_HASH.');
+}
 
 const home = process.env.HOME || os.homedir();
 const stateDir = path.join(home, '.cache', 'dcr-userland-ssh');
@@ -37,6 +59,18 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535) {
 const loginName = process.env.SSH_LOGIN_USER || 'drc';
 const shellPath = process.env.SSH_SHELL || '/bin/sh';
 if (!fs.existsSync(shellPath)) throw new Error('Configured shell does not exist: ' + shellPath);
+
+function verifyPassword(candidate) {
+  if (!passwordHash || typeof candidate !== 'string' || candidate.length > 1024) return false;
+  try {
+    const actual = crypto.scryptSync(candidate, passwordSalt, passwordHash.length, {
+      N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024
+    });
+    return crypto.timingSafeEqual(actual, passwordHash);
+  } catch {
+    return false;
+  }
+}
 
 function attachProcess(channel, command, args) {
   const child = spawn(command, args, {
@@ -63,26 +97,48 @@ function attachProcess(channel, command, args) {
   });
 }
 
+const authMethods = [ ...(allowedKey ? ['publickey'] : []), ...(passwordHash ? ['password'] : []) ];
 const server = new Server({
   hostKeys: [hostPrivateKey],
-  banner: 'Desktop Commander user-space SSH (public-key authentication only)'
+  banner: 'Desktop Commander user-space SSH (Ed25519 public-key and/or scrypt password authentication)'
 }, client => {
+  let failedAttempts = 0;
   client.on('authentication', ctx => {
-    if (ctx.method !== 'publickey' || ctx.username !== loginName) return ctx.reject();
-    const allowedBlob = Buffer.from(allowedKey.getPublicSSH());
-    if (!ctx.key || ctx.key.algo !== allowedKey.type ||
-        !Buffer.isBuffer(ctx.key.data) ||
-        !ctx.key.data.equals(allowedBlob)) {
-      return ctx.reject();
+    if (ctx.username !== loginName) {
+      failedAttempts++;
+      return ctx.reject(false, authMethods);
     }
-    if (ctx.signature &&
-        (!ctx.blob || !ctx.hashAlgo ||
-         allowedKey.verify(ctx.blob, ctx.signature, ctx.hashAlgo) !== true)) {
-      return ctx.reject();
+
+    if (ctx.method === 'publickey' && allowedKey) {
+      const allowedBlob = Buffer.from(allowedKey.getPublicSSH());
+      if (!ctx.key || ctx.key.algo !== allowedKey.type ||
+          !Buffer.isBuffer(ctx.key.data) ||
+          !ctx.key.data.equals(allowedBlob)) {
+        failedAttempts++;
+        return ctx.reject(false, authMethods);
+      }
+      if (ctx.signature &&
+          (!ctx.blob || !ctx.hashAlgo ||
+           allowedKey.verify(ctx.blob, ctx.signature, ctx.hashAlgo) !== true)) {
+        failedAttempts++;
+        return ctx.reject(false, authMethods);
+      }
+      ctx.accept();
+      return;
     }
-    // Unsigned requests only check whether the public key is acceptable.
-    // Signed requests are accepted only after explicit signature verification.
-    ctx.accept();
+
+    if (ctx.method === 'password' && passwordHash) {
+      if (verifyPassword(ctx.password)) {
+        ctx.accept();
+        return;
+      }
+      failedAttempts++;
+      return ctx.reject(false, authMethods);
+    }
+
+    failedAttempts++;
+    ctx.reject(false, authMethods);
+    if (failedAttempts >= 5) client.end();
   });
 
   client.on('ready', () => {
@@ -110,5 +166,6 @@ const server = new Server({
 
 server.on('error', error => console.error('User-space SSH listener error:', error.message));
 server.listen(port, '0.0.0.0', () => {
-  console.log('User-space SSH listening on 0.0.0.0:' + port + ' (Ed25519 key only; no PTY, SFTP, or forwarding).');
+  console.log('User-space SSH listening on 0.0.0.0:' + port + ' (authentication: ' +
+    authMethods.join(' + ') + '; no PTY, SFTP, or forwarding).');
 });
