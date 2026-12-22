@@ -182,4 +182,4 @@ console.log('Press Ctrl+C to stop.\n');
 })();
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
   for (const child of children) if (child.exitCode === null) child.kill(signal);
-});ÿ
+});
