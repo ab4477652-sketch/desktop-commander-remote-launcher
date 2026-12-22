@@ -64,6 +64,16 @@ function ensureAccount(name, args) {
   const check = spawnSync('id', ['-u', name], { stdio: 'ignore' });
   if (check.status !== 0) run('useradd', args);
 }
+function startTcpDiagnostic() {
+  if (process.env.TCP_DIAGNOSTIC !== '1') return;
+  const net = require('node:net');
+  const port = Number(process.env.TCP_DIAGNOSTIC_PORT || '12518');
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) { console.error('TCP diagnostic disabled: invalid port.'); return; }
+  const server = net.createServer(socket => { console.log('TCP diagnostic connection received.'); socket.end('DRC-TCP-DIAGNOSTIC-OK\n'); });
+  server.on('error', error => console.error('TCP diagnostic listener failed:', error.message));
+  server.listen(port, '0.0.0.0', () => console.log('Temporary TCP diagnostic listening on 0.0.0.0:' + port + ' for 180 seconds.'));
+  const timer = setTimeout(() => server.close(() => console.log('TCP diagnostic listener closed.')), 180000); timer.unref();
+}
 async function startSsh() {
   const key = (process.env.SSH_PUBLIC_KEY || '').trim();
   if (!key) { console.log('SSH_PUBLIC_KEY is not set; SSH server will not start.'); return; }
@@ -118,6 +128,7 @@ console.log('Starting the official Desktop Commander remote agent...');
 console.log('Command: npm exec --yes --package=@wonderwhy-er/desktop-commander@latest -- desktop-commander remote');
 console.log('Press Ctrl+C to stop.\n');
 (async () => {
+  startTcpDiagnostic();
   await startSsh();
   // Invoke the package's declared binary explicitly; this is more reliable on hosted images.
   // Give each launch an isolated writable npm cache. Shared npx caches can
