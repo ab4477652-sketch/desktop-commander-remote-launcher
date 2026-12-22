@@ -69,12 +69,19 @@ const server = new Server({
 }, client => {
   client.on('authentication', ctx => {
     if (ctx.method !== 'publickey' || ctx.username !== loginName) return ctx.reject();
+    const allowedBlob = Buffer.from(allowedKey.getPublicSSH());
     if (!ctx.key || ctx.key.algo !== allowedKey.type ||
         !Buffer.isBuffer(ctx.key.data) ||
-        !ctx.key.data.equals(allowedKey.getPublicSSH())) {
+        !ctx.key.data.equals(allowedBlob)) {
       return ctx.reject();
     }
-    // ssh2 validates the signature before accepting a signed public-key request.
+    if (ctx.signature &&
+        (!ctx.blob || !ctx.hashAlgo ||
+         allowedKey.verify(ctx.blob, ctx.signature, ctx.hashAlgo) !== true)) {
+      return ctx.reject();
+    }
+    // Unsigned requests only check whether the public key is acceptable.
+    // Signed requests are accepted only after explicit signature verification.
     ctx.accept();
   });
 
