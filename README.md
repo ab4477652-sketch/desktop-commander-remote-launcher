@@ -44,3 +44,19 @@ Bundled OpenSSH removes the install-time dependency on `apt-get`, but starting `
 ## Security
 
 SSH is public-key-only, disallows root/password login, and uses an unprivileged `drc` account. Never upload or commit your private SSH key.
+
+
+## Optional non-root SSH mode
+
+For hosts that do not grant root privileges, an experimental Node.js SSH server is available as a separate path. It does **not** modify or replace the bundled OpenSSH implementation.
+
+Set these hosting-panel variables:
+
+- `SSH_MODE=userland` — explicitly enable the separate user-space server.
+- `SSH_PUBLIC_KEY` — one Ed25519 public key (never a private key).
+- `SSH_PORT` — the provider-assigned inbound TCP port (for this Wispbyte test, `12518`).
+- Optional: `SSH_LOGIN_USER` — SSH login name (defaults to `drc`).
+
+The server installs the pinned `ssh2@1.17.0` dependency into a separate cache directory, creates and retains its own host key, and runs shell commands as the same unprivileged OS account as the launcher. It does not create OS users or require root. Password authentication is not supported. PTY allocation, SFTP, and port forwarding are deliberately not supported in this initial version; interactive shells therefore run without a real terminal. Treat this as an experimental basic-shell route, not a drop-in replacement for full OpenSSH.
+
+Only enable it on a server you control. Anyone holding the matching private key can execute commands with the launcher's OS-user permissions. Keep that private key private and disable `SSH_MODE` when SSH access is not needed.

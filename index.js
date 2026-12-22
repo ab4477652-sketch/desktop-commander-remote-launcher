@@ -79,7 +79,28 @@ async function startSsh() {
   if (!key) { console.log('SSH_PUBLIC_KEY is not set; SSH server will not start.'); return; }
   if (!/^ssh-ed25519 [A-Za-z0-9+/]+={0,3}( .*)?$/.test(key)) { console.error('SSH_PUBLIC_KEY must be an Ed25519 public key. SSH disabled.'); return; }
   if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
-    console.error('Bundled OpenSSH still requires root privileges to create accounts and start sshd. Continuing with DRC only.');
+    if (process.env.SSH_MODE !== 'userland') {
+      console.log('Non-root SSH is disabled. Set SSH_MODE=userland to enable the separate Node.js SSH server.');
+      return;
+    }
+    try {
+      const home = process.env.HOME || os.homedir();
+      const runtime = path.join(home, '.cache', 'dcr-userland-ssh-runtime');
+      const modulePath = path.join(runtime, 'node_modules', 'ssh2');
+      if (!fs.existsSync(modulePath)) {
+        console.log('Installing isolated user-space SSH runtime (ssh2)...');
+        run('npm', ['install', '--prefix', runtime, '--no-save', '--omit=optional', '--no-audit', '--no-fund', 'ssh2@1.17.0']);
+      }
+      const child = spawn(process.execPath, [path.join(__dirname, 'ssh-userland.js')], {
+        stdio: 'inherit',
+        env: { ...process.env, NODE_PATH: path.join(runtime, 'node_modules') }
+      });
+      children.push(child);
+      child.on('error', e => console.error('User-space SSH process error:', e.message));
+      child.on('exit', code => { if (code !== 0 && code !== null) console.error('User-space SSH server exited with code ' + code + '.'); });
+    } catch (e) {
+      console.error('User-space SSH setup failed; continuing with DRC only:', e.message);
+    }
     return;
   }
   try {
@@ -161,4 +182,4 @@ console.log('Press Ctrl+C to stop.\n');
 })();
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
   for (const child of children) if (child.exitCode === null) child.kill(signal);
-});
+});ÿ
