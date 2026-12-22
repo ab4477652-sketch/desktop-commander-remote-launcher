@@ -18,8 +18,6 @@ if (publicKeyText) {
   if (allowedKey.type !== 'ssh-ed25519') throw new Error('Only Ed25519 client keys are accepted.');
 }
 
-// Passwords are stored as scrypt hashes, never as plaintext.
-// Format: scrypt$<32-char-salt-hex>$<128-char-hash-hex>
 const passwordHashText = (process.env.SSH_PASSWORD_HASH || '').trim();
 let passwordSalt = null;
 let passwordHash = null;
@@ -103,25 +101,24 @@ const server = new Server({
   banner: 'Desktop Commander user-space SSH (Ed25519 public-key and/or scrypt password authentication)'
 }, client => {
   let failedAttempts = 0;
+  const rejectAttempt = ctx => {
+    failedAttempts++;
+    ctx.reject(false, authMethods);
+    if (failedAttempts >= 5) client.end();
+  };
+
   client.on('authentication', ctx => {
-    if (ctx.username !== loginName) {
-      failedAttempts++;
-      return ctx.reject(false, authMethods);
-    }
+    if (ctx.username !== loginName) return rejectAttempt(ctx);
 
     if (ctx.method === 'publickey' && allowedKey) {
       const allowedBlob = Buffer.from(allowedKey.getPublicSSH());
       if (!ctx.key || ctx.key.algo !== allowedKey.type ||
           !Buffer.isBuffer(ctx.key.data) ||
-          !ctx.key.data.equals(allowedBlob)) {
-        failedAttempts++;
-        return ctx.reject(false, authMethods);
-      }
+          !ctx.key.data.equals(allowedBlob)) return rejectAttempt(ctx);
       if (ctx.signature &&
           (!ctx.blob || !ctx.hashAlgo ||
            allowedKey.verify(ctx.blob, ctx.signature, ctx.hashAlgo) !== true)) {
-        failedAttempts++;
-        return ctx.reject(false, authMethods);
+        return rejectAttempt(ctx);
       }
       ctx.accept();
       return;
@@ -132,13 +129,10 @@ const server = new Server({
         ctx.accept();
         return;
       }
-      failedAttempts++;
-      return ctx.reject(false, authMethods);
+      return rejectAttempt(ctx);
     }
 
-    failedAttempts++;
-    ctx.reject(false, authMethods);
-    if (failedAttempts >= 5) client.end();
+    rejectAttempt(ctx);
   });
 
   client.on('ready', () => {
