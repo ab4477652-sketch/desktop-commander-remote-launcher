@@ -128,12 +128,16 @@ console.log('Press Ctrl+C to stop.\n');
     npm_config_cache: npmCache,
     npm_config_audit: 'false',
     npm_config_fund: 'false',
-    npm_config_update_notifier: 'false'
+    npm_config_update_notifier: 'false',
+    // The hosted plan has a 1 GB disk; skip optional platform binaries
+    // that are not required to launch the remote agent.
+    npm_config_omit: 'optional',
+    npm_config_maxsockets: '2'
   };
   process.once('exit', () => {
     try { fs.rmSync(npmCache, { recursive: true, force: true }); } catch {}
   });
-  const drc = spawn('npm', ['exec', '--yes', '--package=@wonderwhy-er/desktop-commander@latest', '--', 'desktop-commander', 'remote'], {
+  const drc = spawn('npm', ['exec', '--yes', '--omit=optional', '--package=@wonderwhy-er/desktop-commander@latest', '--', 'desktop-commander', 'remote'], {
     stdio: 'inherit', shell: false, env: npmEnv
   });
   children.push(drc);
